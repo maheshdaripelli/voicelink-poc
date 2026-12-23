@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: voicelink-poc-relay
+    runtime: python
+    plan: free
+    rootDir: relay
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app_factory --factory --host 0.0.0.0 --port $PORT --workers 1 --ws-max-size 2048 --ws-max-queue 4 --ws-ping-interval 10 --ws-ping-timeout 10 --no-access-log
+    healthCheckPath: /health
+    envVars:
+      - key: TRANSMIT_TOKEN
+        sync: false
+      - key: RECEIVE_TOKEN
+        sync: false
