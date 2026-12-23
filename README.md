@@ -11,7 +11,7 @@ VoiceLink streams live audio from one consenting Android device to one explicitl
 - Separate private access tokens for the two devices; validated TLS only via WSS.
 - FastAPI relay, Docker Compose and Caddy automatic HTTPS deployment configuration.
 - Live only: no audio files, databases, history or remote microphone commands.
-- Sessions end on disconnect, Stop, swipe-away, disabled notifications, or eight hours after pairing; start both devices again to reconnect. An unpaired receiver expires after five minutes.
+- Sessions end on disconnect, Stop, swipe-away, disabled notifications, or eight hours after pairing; start both devices again to reconnect. An unpaired receiver expires after five minutes. The relay also ends sessions if no audio frames arrive from the transmitter for ten seconds.
 
 ## Architecture
 

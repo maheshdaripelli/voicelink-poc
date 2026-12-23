@@ -6,11 +6,12 @@ import re
 from contextlib import suppress
 from dataclasses import dataclass, field
 
-from fastapi import FastAPI, WebSocket
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 FRAME_BYTES = 640  # 20 ms, 16 kHz, mono, PCM16 little endian
 MAX_SESSION_SECONDS = 8 * 60 * 60
 PAIRING_TIMEOUT_SECONDS = 5 * 60
+FRAME_IDLE_TIMEOUT_SECONDS = 10
 
 
 @dataclass
@@ -27,7 +28,8 @@ class Session:
 
 
 def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECONDS,
-               pairing_timeout: float = PAIRING_TIMEOUT_SECONDS) -> FastAPI:
+               pairing_timeout: float = PAIRING_TIMEOUT_SECONDS,
+               frame_idle_timeout: float = FRAME_IDLE_TIMEOUT_SECONDS) -> FastAPI:
     if not all(re.fullmatch(r"[A-Za-z0-9_-]{32,128}", t) for t in (tx_token, rx_token)) or tx_token == rx_token:
         raise ValueError("Set distinct random transmitter and receiver tokens (32+ characters).")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -48,7 +50,7 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
         return True
 
     async def safe_close(ws: WebSocket, code: int = 1000):
-        with suppress(RuntimeError, OSError):
+        with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close(code=code)
 
     async def receive_only(ws: WebSocket):
@@ -69,7 +71,9 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
     async def capture(ws: WebSocket, current: Session):
         await ws.send_text("ready")
         while True:
-            message = await ws.receive()
+            # PCM frames include silence, so no frames means capture/transport has stopped.
+            # Fail closed even if an intermediary delays a WebSocket disconnect.
+            message = await asyncio.wait_for(ws.receive(), timeout=frame_idle_timeout)
             if message["type"] == "websocket.disconnect":
                 return
             frame = message.get("bytes")

@@ -93,6 +93,17 @@ class RelayTests(unittest.TestCase):
                     with self.assertRaises(WebSocketDisconnect):
                         rx.receive_bytes()
 
+    def test_inactive_transmitter_ends_session(self):
+        with TestClient(create_app(TX, RX, duration=2, frame_idle_timeout=0.10)) as client:
+            with client.websocket_connect("/ws/receive", headers=auth(RX)) as rx:
+                self.assertEqual(rx.receive_text(), "waiting")
+                with client.websocket_connect("/ws/transmit", headers=auth(TX)) as tx:
+                    self.assertEqual(tx.receive_text(), "ready")
+                    with self.assertRaises(WebSocketDisconnect):
+                        tx.receive_text()
+                    with self.assertRaises(WebSocketDisconnect):
+                        rx.receive_bytes()
+
     def test_eight_hour_limit(self):
         self.assertEqual(MAX_SESSION_SECONDS, 8 * 60 * 60)
         self.assertEqual(PAIRING_TIMEOUT_SECONDS, 5 * 60)
