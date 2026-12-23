@@ -14,6 +14,14 @@ class RelayTests(unittest.TestCase):
     def setUp(self):
         self.client = self.enterContext(TestClient(create_app(TX, RX, duration=2)))
 
+    def assert_session_ended(self, ws):
+        try:
+            self.assertEqual(ws.receive_text(), "ended")
+        except WebSocketDisconnect:
+            return
+        with self.assertRaises(WebSocketDisconnect):
+            ws.receive_text()
+
     def test_health(self):
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
 
@@ -37,8 +45,7 @@ class RelayTests(unittest.TestCase):
                 self.assertEqual(len(frame), FRAME_BYTES)
                 tx.send_bytes(frame)
                 self.assertEqual(rx.receive_bytes(), frame)
-            with self.assertRaises(WebSocketDisconnect):
-                rx.receive_bytes()
+            self.assert_session_ended(rx)
 
     def test_second_receiver_rejected(self):
         with self.client.websocket_connect("/ws/receive", headers=auth(RX)) as rx:
@@ -53,8 +60,7 @@ class RelayTests(unittest.TestCase):
             with self.client.websocket_connect("/ws/transmit", headers=auth(TX)) as tx:
                 tx.receive_text()
                 tx.send_bytes(b"bad")
-                with self.assertRaises(WebSocketDisconnect):
-                    tx.receive_text()
+                self.assert_session_ended(tx)
 
     def test_receiver_disconnect_stops_sender(self):
         with self.client.websocket_connect("/ws/receive", headers=auth(RX)) as rx:
@@ -62,22 +68,19 @@ class RelayTests(unittest.TestCase):
             with self.client.websocket_connect("/ws/transmit", headers=auth(TX)) as tx:
                 tx.receive_text()
                 rx.close()
-                with self.assertRaises(WebSocketDisconnect):
-                    tx.receive_text()
+                self.assert_session_ended(tx)
 
     def test_receiver_cannot_send_commands(self):
         with self.client.websocket_connect("/ws/receive", headers=auth(RX)) as rx:
             rx.receive_text()
             rx.send_text("start")
-            with self.assertRaises(WebSocketDisconnect):
-                rx.receive_text()
+            self.assert_session_ended(rx)
 
     def test_pairing_expiry(self):
         with TestClient(create_app(TX, RX, pairing_timeout=0.05)) as client:
             with client.websocket_connect("/ws/receive", headers=auth(RX)) as rx:
                 rx.receive_text()
-                with self.assertRaises(WebSocketDisconnect):
-                    rx.receive_text()
+                self.assert_session_ended(rx)
 
     def test_active_session_expiry(self):
         with TestClient(create_app(TX, RX, duration=0.10, pairing_timeout=1)) as client:
@@ -88,10 +91,8 @@ class RelayTests(unittest.TestCase):
                     frame = bytes(FRAME_BYTES)
                     tx.send_bytes(frame)
                     self.assertEqual(rx.receive_bytes(), frame)
-                    with self.assertRaises(WebSocketDisconnect):
-                        tx.receive_text()
-                    with self.assertRaises(WebSocketDisconnect):
-                        rx.receive_bytes()
+                    self.assert_session_ended(tx)
+                    self.assert_session_ended(rx)
 
     def test_inactive_transmitter_ends_session(self):
         with TestClient(create_app(TX, RX, duration=2, frame_idle_timeout=0.10)) as client:
@@ -99,10 +100,8 @@ class RelayTests(unittest.TestCase):
                 self.assertEqual(rx.receive_text(), "waiting")
                 with client.websocket_connect("/ws/transmit", headers=auth(TX)) as tx:
                     self.assertEqual(tx.receive_text(), "ready")
-                    with self.assertRaises(WebSocketDisconnect):
-                        tx.receive_text()
-                    with self.assertRaises(WebSocketDisconnect):
-                        rx.receive_bytes()
+                    self.assert_session_ended(tx)
+                    self.assert_session_ended(rx)
 
     def test_eight_hour_limit(self):
         self.assertEqual(MAX_SESSION_SECONDS, 8 * 60 * 60)

@@ -53,6 +53,13 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
         with suppress(RuntimeError, OSError, WebSocketDisconnect):
             await ws.close(code=code)
 
+    async def end_session(ws: WebSocket):
+        # Explicit end-of-session control message in addition to the close frame.
+        # This lets older clients fail closed even through proxies delaying close frames.
+        with suppress(RuntimeError, OSError, WebSocketDisconnect, TimeoutError):
+            await asyncio.wait_for(ws.send_text("ended"), timeout=2)
+        await safe_close(ws)
+
     async def receive_only(ws: WebSocket):
         while True:
             message = await ws.receive()
@@ -119,7 +126,7 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
             finally:
                 current.closed.set()
                 try:
-                    await safe_close(ws)
+                    await end_session(ws)
                 finally:
                     if session is current:
                         session = None
@@ -137,7 +144,7 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
                 )
             finally:
                 current.closed.set()
-                await safe_close(ws)
+                await end_session(ws)
 
     return app
 
