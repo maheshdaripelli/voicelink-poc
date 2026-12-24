@@ -36,6 +36,9 @@ public final class AudioSessionService extends Service {
     static final String START = "com.voicelink.START";
     static final String STOP = "com.voicelink.STOP";
     static volatile boolean running = false;
+    static volatile String activeRole = null;
+    static volatile long liveSinceElapsed = 0;
+    static volatile String credentialNotice = "";
     static volatile String status = "Choose a role to begin a paired session.";
     private static final int ID = 11;
     private static final int RATE = 16000;
@@ -50,6 +53,8 @@ public final class AudioSessionService extends Service {
     private boolean transmitter;
     private boolean foreground;
     private long sharingStartedAt;
+    private String pendingRole, pendingToken;
+    private boolean rememberCredential;
     private AudioRecord record;
     private AudioTrack track;
     private PowerManager.WakeLock wakeLock;
@@ -94,9 +99,14 @@ public final class AudioSessionService extends Service {
         try {
             String role = intent.getStringExtra("role");
             String token = intent.getStringExtra("token");
-            String endpoint = SessionConfig.endpoint(intent.getStringExtra("base"), role);
+            String endpoint = SessionConfig.endpoint(SessionConfig.DEFAULT_RELAY, role);
             if (!SessionConfig.validToken(token)) throw new IllegalArgumentException("Invalid token.");
             transmitter = SessionConfig.TX.equals(role);
+            pendingRole = role;
+            pendingToken = token;
+            rememberCredential = intent.getBooleanExtra("remember", false);
+            credentialNotice = "";
+            liveSinceElapsed = 0;
             createChannel(this);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (!nm.areNotificationsEnabled() ||
@@ -117,6 +127,7 @@ public final class AudioSessionService extends Service {
             }
             foreground = true;
             active = true;
+            activeRole = role;
             running = true;
             PowerManager pm = getSystemService(PowerManager.class);
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VoiceLink:UserSession");
@@ -149,6 +160,7 @@ public final class AudioSessionService extends Service {
             wakeLock.acquire(LIMIT_MS);
         }
         sharingStartedAt = System.currentTimeMillis();
+        liveSinceElapsed = android.os.SystemClock.elapsedRealtime();
         main.postDelayed(timeout, LIMIT_MS);
     }
 
@@ -183,18 +195,30 @@ public final class AudioSessionService extends Service {
 
     private void fail(String text) { main.post(() -> { if (active) finish(text); }); }
 
+    // A valid "ready" or "waiting" is received only after role-specific authentication.
+    private void rememberAcceptedCredential() {
+        if (pendingToken == null) return;
+        if (rememberCredential && !new DeviceCredentials(this).save(pendingRole, pendingToken))
+            credentialNotice = "Could not securely save setup. Enter the token next time.";
+        pendingToken = null;
+    }
+
     private final class Listener extends WebSocketListener {
         @Override public void onMessage(WebSocket ws, String text) {
             main.post(() -> {
                 if (!active) return;
                 if (transmitter && "ready".equals(text) && !mediaStarted) {
+                    rememberAcceptedCredential();
                     mediaStarted = true;
                     beginMediaSession();
                     update("Live audio sharing • microphone active • up to 8 hours");
                     audioThread = new Thread(() -> capture(ws), "VoiceLinkCapture");
                     audioThread.start();
                 } else if (!transmitter && "waiting".equals(text)) {
+                    rememberAcceptedCredential();
                     update("Waiting for the transmitter to start.");
+                } else if ("ended".equals(text)) {
+                    finish("Session ended. Start a new session to connect again.");
                 } else {
                     finish("Unexpected relay response.");
                 }
@@ -231,7 +255,8 @@ public final class AudioSessionService extends Service {
         }
         @Override public void onFailure(WebSocket ws, Throwable t, Response response) {
             String message = response != null && response.code() == 403
-                    ? "Pairing rejected. Check the token; start receiver first."
+                    ? (transmitter ? "Pairing rejected. Start the receiver first, or check the transmitter token."
+                    : "Pairing rejected. Check the receiver token and ensure no other session is active.")
                     : "Connection lost or unavailable. Session stopped.";
             if (response != null) response.close();
             fail(message);
@@ -354,6 +379,9 @@ public final class AudioSessionService extends Service {
             client.dispatcher().executorService().shutdown();
         }
         if (foreground) { stopForeground(STOP_FOREGROUND_REMOVE); foreground = false; }
+        pendingToken = null;
+        liveSinceElapsed = 0;
+        activeRole = null;
         running = false;
     }
 
