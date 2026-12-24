@@ -8,7 +8,7 @@ VoiceLink streams live audio from one consenting Android device to one explicitl
 - Microphone foreground service started by a visible activity and explicit local tap.
 - Media playback foreground service on the receiver.
 - Persistent notification with a Stop action, screen-lock support designed through Android foreground services, and a bounded wake lock during the user-initiated session.
-- Built-in Render relay address; separate role-specific access tokens entered once per device and saved after server authentication using Android Keystore AES-GCM encrypted private preferences. Forget saved credentials from the app while idle. Explicit local consent is required every session; no session or consent is restored automatically.
+- Built-in Render relay address; owner-approved pairing generates role-specific device credentials automatically and stores them using Android Keystore AES-GCM encrypted private preferences. Forget saved credentials from the app while idle. Explicit local consent is required every session; no session or consent is restored automatically.
 - Live elapsed-session timer in the app and foreground notification; validated TLS only via WSS.
 - FastAPI relay, Docker Compose and Caddy automatic HTTPS deployment configuration.
 - Live only: no audio files, databases, history or remote microphone commands.
@@ -31,13 +31,15 @@ Audio format: signed little-endian PCM16 mono at 16 kHz, 640 bytes per 20 ms fra
 
 The relay terminates TLS and can see the live audio in memory; this is **not end-to-end encryption**. Use only a server that you own or trust. No public room IDs or anonymous listening are supported. Both devices must be authenticated with separate secret tokens. This is a single-pair POC, not a production multi-user service.
 
-## Cloud configuration and V2 setup
+## Cloud configuration and V3 setup
 
-This APK uses the existing Render relay at `wss://voicelink-poc-relay.onrender.com` automatically. No relay address is entered. The first successful connection for each role saves that role's token on the device (not in the APK or GitHub repository). The transmitter still requires a waiting receiver. To change an assigned token, tap Forget saved credential while idle, then enter the replacement. Removing app data or reinstalling may require entering the credentials again.
+The app has no relay-address or private-token input fields. It uses the existing Render relay automatically. For a new phone, select Transmit or Receive and tap **Pair this device**. A temporary eight-character device code appears. Open the [owner approval page](https://voicelink-poc-relay.onrender.com/pairing), enter that device code and the existing owner token for its chosen role, and approve. You can use another device or the app's Open owner approval page button. The owner token is never packaged in the APK; it is only used for administrator authorization. Approval cannot start audio.
 
-Only the chosen role and encrypted token are persisted by the Android app. Neither audio data nor consent is persisted. Audio buffers are held in RAM temporarily on both devices and the relay, and are discarded rather than saved as files. The app does not create an audio recording.
+The phone receives a separate signed, role-scoped device credential automatically and encrypts it at rest with Android Keystore. The enrollment request expires after five minutes and can be redeemed once. Pending requests are held in RAM and lost if the free relay restarts; simply request a fresh code. The signed device credential remains valid for 90 days, including across relay restarts, unless the owner's corresponding role token is rotated. Use Forget saved credential while idle to clear local authorization; rotate a role's owner token to revoke all its credentials on the server. There is no durable per-device revocation list in this POC.
 
-The V2 branch includes an Android CI build workflow. Its artifact is a debug-signed APK. Debug signing keys may differ between build machines; if an update cannot be installed over the prior APK, uninstall the previous debug build and reinstall (this clears saved settings). No server changes are needed for V2. For self-hosting, change DEFAULT_RELAY in SessionConfig.java to your actual secure relay address before building.
+Audio and consent are never persisted. The original local consent, two-device pairing, visible foreground notification, Stop action, and eight-hour session cap remain in effect. The receiver must still start its session before the transmitter. The legacy authenticated V1/V2 apps remain supported.
+
+The V3 branch includes an Android CI build workflow. Its artifact is a debug-signed APK. Debug signing keys may differ between build machines; if an update cannot be installed over the prior APK, uninstall the previous debug build and reinstall (this clears saved settings). For self-hosting, change both relay and enrollment URLs in the Android source before building.
 
 ## 1. Deploy the relay
 
@@ -87,8 +89,8 @@ The project uses the official Android microphone foreground service mechanism. N
 
 ## 3. Test with two phones
 
-1. Phone B: open VoiceLink, select **Receive**, enter the receiver token if not already saved, and confirm authorization. Tap **Start listening**. Grant notification permission, then tap Start again if needed. It should show waiting for the transmitter.
-2. Phone A: open VoiceLink, select **Transmit**, enter the transmitter token if not already saved, and confirm that everyone present agrees. Tap **Start sharing**, grant notifications and microphone access as requested, then tap Start again after each permission grant. The app starts sharing live audio after successful pairing.
+1. Phone B: open VoiceLink, select **Receive**, pair the receiver device if not already authorized, and confirm authorization. Tap **Start listening**. Grant notification permission, then tap Start again if needed. It should show waiting for the transmitter.
+2. Phone A: open VoiceLink, select **Transmit**, pair the transmitter device if not already authorized, and confirm that everyone present agrees. Tap **Start sharing**, grant notifications and microphone access as requested, then tap Start again after each permission grant. The app starts sharing live audio after successful pairing.
 3. Keep the phones in separate rooms to avoid acoustic feedback. Speak normally near Phone A with everyone's consent.
 4. Lock Phone A's screen while the session is active. Confirm Phone B continues playing, and Phone A continues to display system microphone/foreground notification indicators as supported by the device.
 5. Test using different networks, e.g. Wi-Fi on Phone A and mobile data on Phone B. Establish a new session after changing networks.
