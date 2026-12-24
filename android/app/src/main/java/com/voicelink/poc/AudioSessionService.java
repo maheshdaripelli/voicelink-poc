@@ -273,6 +273,11 @@ public final class AudioSessionService extends Service {
             AudioFormat format = new AudioFormat.Builder().setSampleRate(RATE)
                     .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
+            // Recheck at the point of capture: permission may change after pairing.
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                fail("Microphone permission is unavailable. Session stopped.");
+                return;
+            }
             local = new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC)
                     .setAudioFormat(format).setBufferSizeInBytes(Math.max(minimum, FRAME * 4)).build();
             synchronized (mediaLock) {
@@ -295,6 +300,8 @@ public final class AudioSessionService extends Service {
                 if (ws.queueSize() > FRAME * 10L || !ws.send(ByteString.of(buf, 0, FRAME)))
                     throw new IllegalStateException("Connection could not keep up");
             }
+        } catch (SecurityException e) {
+            fail("Microphone permission is unavailable. Session stopped.");
         } catch (RuntimeException e) {
             fail("Microphone or connection interrupted. Session stopped.");
         } finally {
