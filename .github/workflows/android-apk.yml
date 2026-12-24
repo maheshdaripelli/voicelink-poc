@@ -2,7 +2,7 @@ name: Build VoiceLink Android APK
 
 on:
   push:
-    branches: [voicelink-v2]
+    branches: [voicelink-v3]
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
@@ -39,13 +39,13 @@ jobs:
       - name: Prepare and verify signed APK
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/VoiceLink-V2-8h.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/VoiceLink-V2-8h.apk
-          (cd dist && sha256sum VoiceLink-V2-8h.apk > SHA256SUMS.txt)
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/VoiceLink-V3-8h.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/VoiceLink-V3-8h.apk
+          (cd dist && sha256sum VoiceLink-V3-8h.apk > SHA256SUMS.txt)
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: VoiceLink-V2-Android-Installer
+          name: VoiceLink-V3-Android-Installer
           path: dist/
           if-no-files-found: error
           retention-days: 30
