@@ -8,6 +8,12 @@ public class SessionConfigTest {
         } catch (IllegalArgumentException expected) {}
     }
     public static void main(String[] args) {
+        if (!SessionConfig.endpoint(SessionConfig.DEFAULT_RELAY, SessionConfig.TX)
+                .equals("wss://voicelink-poc-relay.onrender.com/ws/transmit"))
+            throw new AssertionError("Wrong built-in transmitter endpoint");
+        if (!SessionConfig.endpoint(SessionConfig.DEFAULT_RELAY, SessionConfig.RX)
+                .equals("wss://voicelink-poc-relay.onrender.com/ws/receive"))
+            throw new AssertionError("Wrong built-in receiver endpoint");
         if (!SessionConfig.endpoint("wss://voice.example.com/", "transmit")
                 .equals("wss://voice.example.com/ws/transmit"))
             throw new AssertionError("Unexpected endpoint");
