@@ -13,6 +13,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.View;
+import java.util.Locale;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -26,10 +29,12 @@ public final class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private RadioGroup roles;
     private RadioButton tx, rx;
-    private EditText server, token;
+    private EditText token;
+    private DeviceCredentials credentials;
+    private boolean showingSaved;
     private CheckBox consent;
-    private Button start, stop;
-    private TextView status, detail, accessLabel;
+    private Button start, stop, forget;
+    private TextView status, detail, accessLabel, credentialHint, timer, setupWarning;
     private boolean previouslyRunning;
     private long pendingUntil = 0;
     private final Runnable ticker = new Runnable() {
@@ -73,6 +78,7 @@ public final class MainActivity extends Activity {
         t.setBackground(rounded(BG, 10));
         // Never retain access tokens in saved activity state.
         t.setSaveEnabled(false);
+        t.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         return t;
     }
 
@@ -87,6 +93,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         AudioSessionService.createChannel(this);
+        credentials = new DeviceCredentials(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(BG);
@@ -111,6 +118,9 @@ public final class MainActivity extends Activity {
         status = label("Ready", 22, GREEN, true);
         detail = label("Choose a role to begin a paired session.", 14, MUTED, false);
         add(live, status, 0); add(live, detail, 6);
+        timer = label("00:00:00 / 08:00:00", 22, GREEN, true);
+        timer.setVisibility(View.GONE);
+        add(live, timer, 10);
         add(root, live, 22);
 
         LinearLayout config = panel();
@@ -122,15 +132,21 @@ public final class MainActivity extends Activity {
         rx.setText("Receive"); rx.setTextColor(INK);
         roles.addView(tx, new RadioGroup.LayoutParams(0, -2, 1));
         roles.addView(rx, new RadioGroup.LayoutParams(0, -2, 1));
-        roles.check(tx.getId());
+        String initialRole = AudioSessionService.running ? AudioSessionService.activeRole : credentials.lastRole();
+        roles.check(SessionConfig.RX.equals(initialRole) ? rx.getId() : tx.getId());
         add(config, roles, 8);
-        add(config, label("Relay address", 14, INK, true), 15);
-        server = field("wss://voice.example.com", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        add(config, server, 7);
+        add(config, label("Cloud relay", 14, INK, true), 15);
+        add(config, label("voicelink-poc-relay.onrender.com", 13, MUTED, false), 5);
         accessLabel = label("Transmitter access token", 14, INK, true);
         add(config, accessLabel, 15);
         token = field("Enter private device token", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         add(config, token, 7);
+        credentialHint = label("Enter your assigned token once. It will be saved only after a successful connection.", 13, MUTED, false);
+        add(config, credentialHint, 6);
+        forget = button("Forget saved credential", Color.rgb(230, 235, 231), INK);
+        add(config, forget, 4);
+        setupWarning = label("", 13, MUTED, false);
+        add(config, setupWarning, 4);
 
         consent = new CheckBox(this);
         consent.setTextColor(INK); consent.setTextSize(14);
@@ -146,15 +162,27 @@ public final class MainActivity extends Activity {
         add(root, note, 12);
 
         roles.setOnCheckedChangeListener((group, id) -> {
-            boolean transmitting = id == tx.getId();
-            accessLabel.setText(transmitting ? "Transmitter access token" : "Receiver access token");
-            start.setText(transmitting ? "Start sharing" : "Start listening");
-            consent.setText(transmitting
-                    ? "Everyone present agrees to this live audio session of up to 8 hours."
-                    : "I am authorized to listen to this live audio session of up to 8 hours.");
+            credentials.setLastRole(selectedRole());
             consent.setChecked(false);
             token.setText("");
+            updateRoleLabels();
+            updateSetup();
         });
+        forget.setOnClickListener(v -> {
+            if (AudioSessionService.running || SystemClock.elapsedRealtime() < pendingUntil) return;
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Forget this device credential?")
+                    .setMessage("You will need the assigned token to connect again.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Forget", (dialog, which) -> {
+                        if (AudioSessionService.running || SystemClock.elapsedRealtime() < pendingUntil) return;
+                        if (!credentials.forget(selectedRole())) toast("Could not remove the saved credential.");
+                        token.setText("");
+                        consent.setChecked(false);
+                        updateSetup();
+                    }).show();
+        });
+        updateRoleLabels();
         start.setOnClickListener(v -> startSession());
         stop.setOnClickListener(v -> {
             stopService(new Intent(this, AudioSessionService.class));
@@ -162,6 +190,31 @@ public final class MainActivity extends Activity {
             consent.setChecked(false);
         });
         refresh();
+    }
+
+    private String selectedRole() { return tx.isChecked() ? SessionConfig.TX : SessionConfig.RX; }
+
+    private void updateRoleLabels() {
+        boolean transmitting = tx.isChecked();
+        accessLabel.setText(transmitting ? "Transmitter access token" : "Receiver access token");
+        start.setText(transmitting ? "Start sharing" : "Start listening");
+        consent.setText(transmitting
+                ? "Everyone present agrees to this live audio session of up to 8 hours."
+                : "I am authorized to listen to this live audio session of up to 8 hours.");
+    }
+
+    private void updateSetup() {
+        boolean saved = credentials.hasSaved(selectedRole());
+        if (saved && !showingSaved) token.setText("");
+        showingSaved = saved;
+        token.setVisibility(saved ? View.GONE : View.VISIBLE);
+        forget.setVisibility(saved ? View.VISIBLE : View.GONE);
+        credentialHint.setText(saved
+                ? "Credential saved securely. Start a new session with explicit consent."
+                : "Enter your assigned token once. It will be saved only after a successful connection.");
+        String warning = AudioSessionService.credentialNotice;
+        setupWarning.setText(warning);
+        setupWarning.setVisibility(warning.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
@@ -173,12 +226,16 @@ public final class MainActivity extends Activity {
     }
 
     private void startSession() {
-        if (AudioSessionService.running) return;
-        String role = tx.isChecked() ? SessionConfig.TX : SessionConfig.RX;
-        String base = server.getText().toString().trim();
-        String key = token.getText().toString().trim();
-        try { SessionConfig.endpoint(base, role); }
-        catch (IllegalArgumentException e) { toast(e.getMessage()); return; }
+        if (AudioSessionService.running || SystemClock.elapsedRealtime() < pendingUntil) return;
+        String role = selectedRole();
+        boolean saved = credentials.hasSaved(role);
+        String key;
+        try {
+            key = saved ? credentials.load(role) : token.getText().toString().trim();
+        } catch (java.security.GeneralSecurityException e) {
+            toast("Saved credential is unavailable. Forget it and enter the assigned token again.");
+            return;
+        }
         if (!SessionConfig.validToken(key)) { toast("Enter the assigned private token."); return; }
         if (!consent.isChecked()) { toast("Confirm consent before starting."); return; }
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -196,8 +253,8 @@ public final class MainActivity extends Activity {
         }
         Intent i = new Intent(this, AudioSessionService.class)
                 .setAction(AudioSessionService.START)
-                .putExtra("base", base).putExtra("role", role).putExtra("token", key)
-                .putExtra("consent", true);
+                .putExtra("role", role).putExtra("token", key)
+                .putExtra("remember", !saved).putExtra("consent", true);
         try {
             startForegroundService(i);
             pendingUntil = android.os.SystemClock.elapsedRealtime() + 1500;
@@ -209,12 +266,26 @@ public final class MainActivity extends Activity {
     private void refresh() {
         boolean running = AudioSessionService.running;
         boolean locked = running || android.os.SystemClock.elapsedRealtime() < pendingUntil;
-        status.setText(running ? "Session active" : locked ? "Starting" : "Ready");
-        detail.setText(AudioSessionService.status);
+        if (running && AudioSessionService.activeRole != null &&
+                !AudioSessionService.activeRole.equals(selectedRole())) {
+            roles.check(SessionConfig.RX.equals(AudioSessionService.activeRole) ? rx.getId() : tx.getId());
+        }
+        long since = AudioSessionService.liveSinceElapsed;
+        String info = AudioSessionService.status;
+        status.setText(running ? (since > 0 ? "Live session" : info.startsWith("Waiting") ? "Waiting for pairing" : "Connecting")
+                : locked ? "Starting" : "Ready");
+        detail.setText(info);
+        timer.setVisibility(running && since > 0 ? View.VISIBLE : View.GONE);
+        if (running && since > 0) {
+            long elapsed = Math.max(0, Math.min(8 * 3600L, (SystemClock.elapsedRealtime() - since) / 1000));
+            timer.setText(String.format(Locale.US, "%02d:%02d:%02d / 08:00:00",
+                    elapsed / 3600, elapsed / 60 % 60, elapsed % 60));
+        }
         tx.setEnabled(!locked); rx.setEnabled(!locked);
-        server.setEnabled(!locked); token.setEnabled(!locked);
+        token.setEnabled(!locked); forget.setEnabled(!locked);
         consent.setEnabled(!locked); start.setEnabled(!locked);
         stop.setEnabled(running);
+        updateSetup();
         if (!running && previouslyRunning) consent.setChecked(false);
         previouslyRunning = running;
     }
