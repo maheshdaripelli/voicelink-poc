@@ -255,8 +255,8 @@ public final class AudioSessionService extends Service {
         }
         @Override public void onFailure(WebSocket ws, Throwable t, Response response) {
             String message = response != null && response.code() == 403
-                    ? (transmitter ? "Pairing rejected. Start the receiver first, or check the transmitter token."
-                    : "Pairing rejected. Check the receiver token and ensure no other session is active.")
+                    ? (transmitter ? "Pairing rejected. Start the receiver first, or forget and pair this device again."
+                    : "Pairing rejected. Pair this device again if expired; ensure no other session is active.")
                     : "Connection lost or unavailable. Session stopped.";
             if (response != null) response.close();
             fail(message);
