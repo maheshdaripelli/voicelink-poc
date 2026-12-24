@@ -1,0 +1,51 @@
+name: Build VoiceLink Android APK
+
+on:
+  push:
+    branches: [voicelink-v3]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          log-accepted-android-sdk-licenses: false
+      - name: Check relay configuration and role validation
+        run: |
+          mkdir -p /tmp/voicelink-checks
+          javac -d /tmp/voicelink-checks android/app/src/main/java/com/voicelink/poc/SessionConfig.java android/checks/SessionConfigTest.java
+          java -cp /tmp/voicelink-checks com.voicelink.poc.SessionConfigTest
+      - name: Compile and lint Android application
+        working-directory: android
+        run: gradle --no-daemon assembleDebug lintDebug
+      - name: Prepare and verify signed APK
+        run: |
+          mkdir -p dist
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/VoiceLink-V3-8h.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/VoiceLink-V3-8h.apk
+          (cd dist && sha256sum VoiceLink-V3-8h.apk > SHA256SUMS.txt)
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceLink-V3-Android-Installer
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

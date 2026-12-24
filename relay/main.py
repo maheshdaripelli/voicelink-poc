@@ -7,6 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from pairing import install_pairing, verify_device_token, DEFAULT_PAIR_TTL
 
 FRAME_BYTES = 640  # 20 ms, 16 kHz, mono, PCM16 little endian
 MAX_SESSION_SECONDS = 8 * 60 * 60
@@ -29,11 +30,13 @@ class Session:
 
 def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECONDS,
                pairing_timeout: float = PAIRING_TIMEOUT_SECONDS,
-               frame_idle_timeout: float = FRAME_IDLE_TIMEOUT_SECONDS) -> FastAPI:
+               frame_idle_timeout: float = FRAME_IDLE_TIMEOUT_SECONDS,
+               enrollment_ttl: float = DEFAULT_PAIR_TTL) -> FastAPI:
     if not all(re.fullmatch(r"[A-Za-z0-9_-]{32,128}", t) for t in (tx_token, rx_token)) or tx_token == rx_token:
         raise ValueError("Set distinct random transmitter and receiver tokens (32+ characters).")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     session: Session | None = None
+    install_pairing(app, tx_token, rx_token, enrollment_ttl)
 
     @app.get("/health")
     async def health():
@@ -42,8 +45,10 @@ def create_app(tx_token: str, rx_token: str, duration: float = MAX_SESSION_SECON
     async def authorized(ws: WebSocket, role: str) -> bool:
         supplied = ws.headers.get("authorization", "")
         expected = tx_token if role == "transmit" else rx_token
-        if role not in ("transmit", "receive") or not secrets.compare_digest(
-            supplied.encode(), ("Bearer " + expected).encode()
+        device = supplied[7:] if supplied.startswith("Bearer ") else ""
+        if role not in ("transmit", "receive") or not (
+            secrets.compare_digest(supplied.encode(), ("Bearer " + expected).encode())
+            or verify_device_token(role, expected, device)
         ):
             await ws.close(code=1008)
             return False

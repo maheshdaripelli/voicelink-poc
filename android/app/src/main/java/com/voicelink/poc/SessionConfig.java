@@ -3,6 +3,7 @@ package com.voicelink.poc;
 import java.net.URI;
 
 final class SessionConfig {
+    static final String DEFAULT_RELAY = "wss://voicelink-poc-relay.onrender.com";
     static final String TX = "transmit";
     static final String RX = "receive";
 
